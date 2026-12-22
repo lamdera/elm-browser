@@ -50,10 +50,9 @@ var _Browser_element = __Debugger_element || F3(function(impl, flagDecoder, debu
 				var stepper = _Browser_makeAnimator(function(model)
 				{
 					var nextNode = impl.__$view(model);
-					var patches = __VirtualDom_diff(currNode, nextNode);
-					domNode = __VirtualDom_applyPatches(domNode, currNode, patches, sendToApp);
+					domNode = _Browser_patch(domNode, currNode, nextNode, sendToApp, __VirtualDom_divertHrefToApp);
 					currNode = nextNode;
-				});
+				}, args);
 
 				stepper.__$shutdown = function(callback)
 				{
@@ -125,15 +124,12 @@ var _Browser_document = __Debugger_document || F3(function(impl, flagDecoder, de
 
 				var stepper = _Browser_makeAnimator(function(model)
 				{
-					__VirtualDom_divertHrefToApp = divertHrefToApp;
 					var doc = impl.__$view(model);
 					var nextNode = __VirtualDom_node('body')(__List_Nil)(doc.__$body);
-					var patches = __VirtualDom_diff(currNode, nextNode);
-					bodyNode = __VirtualDom_applyPatches(bodyNode, currNode, patches, sendToApp);
+					bodyNode = _Browser_patch(bodyNode, currNode, nextNode, sendToApp, divertHrefToApp);
 					currNode = nextNode;
-					__VirtualDom_divertHrefToApp = 0;
 					(title !== doc.__$title) && (__VirtualDom_doc.title = title = doc.__$title);
-				});
+				}, args);
 
 				stepper.__$shutdown = function(callback)
 				{
@@ -219,7 +215,16 @@ function _Browser_requestAnimationFrame(callback)
 				}
 				var callback = _Browser_requestAnimationFrame_queue[id2];
 				delete _Browser_requestAnimationFrame_queue[id2];
-				callback();
+				// One that throws must not stop the others, nor leave
+				// `_Browser_inAnimationFrame` on.
+				try
+				{
+					callback();
+				}
+				catch (error)
+				{
+					_Browser_throwLater(error);
+				}
 			}
 			_Browser_inAnimationFrame = false;
 		});
@@ -247,8 +252,59 @@ function _Browser_afterDraw(callback)
 	}
 }
 
-function _Browser_makeAnimator(draw)
+// Reports an error like any other uncaught one, without stopping the code that is running.
+function _Browser_throwLater(error)
 {
+	setTimeout(function() { throw error; }, 0);
+}
+
+// Changes the DOM from showing `currNode` to showing `nextNode`. If that throws, the DOM still
+// shows `currNode` afterwards.
+function _Browser_patch(domNode, currNode, nextNode, sendToApp, divertHrefToApp)
+{
+	// Older versions of elm/virtual-dom do not provide this function.
+	if (typeof _VirtualDom_forceThunks === 'function')
+	{
+		_VirtualDom_forceThunks(currNode, nextNode);
+	}
+
+	var previousDivertHrefToApp = __VirtualDom_divertHrefToApp;
+	__VirtualDom_divertHrefToApp = divertHrefToApp;
+	try
+	{
+		var patches = __VirtualDom_diff(currNode, nextNode);
+		return __VirtualDom_applyPatches(domNode, currNode, patches, sendToApp);
+	}
+	catch (error)
+	{
+		// Older versions of elm/virtual-dom do not provide this function.
+		if (typeof _VirtualDom_restore === 'function')
+		{
+			try
+			{
+				_VirtualDom_restore(domNode, currNode, nextNode, sendToApp);
+			}
+			catch (restoreError)
+			{
+				_Browser_throwLater(restoreError);
+			}
+		}
+		throw error;
+	}
+	finally
+	{
+		__VirtualDom_divertHrefToApp = previousDivertHrefToApp;
+	}
+}
+
+// `args` is what the app was initialized with.
+function _Browser_makeAnimator(draw, args)
+{
+	var errorHandler = args && args['errorHandler']; // Lamdera
+
+	// Whether there is a view on the page.
+	var hasDrawn = false;
+
 	var model;
 
 	// Whether `draw` is currently running. `draw` can cause side effects:
@@ -278,9 +334,38 @@ function _Browser_makeAnimator(draw)
 		pendingSync = false;
 		drawing = true;
 		_Browser_drawDepth++;
-		draw(model);
+		// `view` is user code that might throw. If it does, the last good view stays on the page,
+		// and the next draw tries again. Without the cleanup below we would never draw again.
+		var failed = false;
+		try
+		{
+			draw(model);
+			hasDrawn = true;
+		}
+		catch (error)
+		{
+			failed = true;
+			var drawError = error;
+		}
 		_Browser_drawDepth--;
 		drawing = false;
+
+		if (failed)
+		{
+			if (errorHandler)
+			{
+				errorHandler(drawError);
+			}
+			else if (hasDrawn)
+			{
+				_Browser_throwLater(drawError);
+			}
+			else
+			{
+				// The app can’t start: Let `Elm.Main.init` throw.
+				throw drawError;
+			}
+		}
 
 		if (pendingSync)
 		{

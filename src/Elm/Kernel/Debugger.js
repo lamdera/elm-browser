@@ -76,11 +76,21 @@ var _Debugger_element = F3(function(impl, flagDecoder, debugMetadata)
 
 				var stepper = _Browser_makeAnimator(function(model)
 				{
-					var nextNode = A2(__VirtualDom_map, __Main_UserMsg, wrappedImpl.__$view(__Main_getUserModel(model)));
-					var patches = __VirtualDom_diff(currNode, nextNode);
-					domNode = __VirtualDom_applyPatches(domNode, currNode, patches, sendToApp);
-					currNode = nextNode;
+					try
+					{
+						var nextNode = A2(__VirtualDom_map, __Main_UserMsg, wrappedImpl.__$view(__Main_getUserModel(model)));
+						domNode = _Browser_patch(domNode, currNode, nextNode, sendToApp, __VirtualDom_divertHrefToApp);
+						currNode = nextNode;
+					}
+					finally
+					{
+						// Also when `view` throws: That’s when you need the debugger.
+						drawDebugger(model);
+					}
+				}, args);
 
+				function drawDebugger(model)
+				{
 					// update blocker
 
 					var nextBlocker = __Main_toBlockerType(model);
@@ -109,7 +119,7 @@ var _Debugger_element = F3(function(impl, flagDecoder, debugMetadata)
 					__VirtualDom_applyPatches(model.__$popout.__doc.body, currPopout, popoutPatches, sendToApp);
 					currPopout = nextPopout;
 					__VirtualDom_doc = document; // SWITCH BACK TO NORMAL DOC
-				});
+				}
 
 				stepper.__$shutdown = function(callback)
 				{
@@ -219,7 +229,19 @@ var _Debugger_document = F3(function(impl, flagDecoder, debugMetadata)
 
 				var stepper = _Browser_makeAnimator(function(model)
 				{
-					__VirtualDom_divertHrefToApp = divertHrefToApp;
+					try
+					{
+						drawUser(model);
+					}
+					finally
+					{
+						// Also when `view` throws: That’s when you need the debugger.
+						drawDebugger(model);
+					}
+				}, args);
+
+				function drawUser(model)
+				{
 					var doc = wrappedImpl.__$view(__Main_getUserModel(model));
 					var nextNode = __VirtualDom_node('body')(__List_Nil)(
 						__Utils_ap(
@@ -227,12 +249,13 @@ var _Debugger_document = F3(function(impl, flagDecoder, debugMetadata)
 							__List_Cons(__Main_cornerView(model), __List_Nil)
 						)
 					);
-					var patches = __VirtualDom_diff(currNode, nextNode);
-					bodyNode = __VirtualDom_applyPatches(bodyNode, currNode, patches, sendToApp);
+					bodyNode = _Browser_patch(bodyNode, currNode, nextNode, sendToApp, divertHrefToApp);
 					currNode = nextNode;
-					__VirtualDom_divertHrefToApp = 0;
 					(title !== doc.__$title) && (__VirtualDom_doc.title = title = doc.__$title);
+				}
 
+				function drawDebugger(model)
+				{
 					// update blocker
 
 					var nextBlocker = __Main_toBlockerType(model);
@@ -250,7 +273,7 @@ var _Debugger_document = F3(function(impl, flagDecoder, debugMetadata)
 					__VirtualDom_applyPatches(model.__$popout.__doc.body, currPopout, popoutPatches, sendToApp);
 					currPopout = nextPopout;
 					__VirtualDom_doc = document; // SWITCH BACK TO NORMAL DOC
-				});
+				}
 
 				stepper.__$shutdown = function(callback)
 				{
